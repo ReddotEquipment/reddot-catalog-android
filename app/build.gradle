@@ -1,0 +1,25 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.reddot.cataloglive'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'com.reddot.cataloglive'
+        minSdk 24
+        targetSdk 36
+        versionCode 5
+        versionName '0.4.1'
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation files('libs/jsoup-1.24.1.jar')
+}
