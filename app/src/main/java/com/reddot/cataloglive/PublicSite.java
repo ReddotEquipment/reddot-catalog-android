@@ -1,7 +1,9 @@
 package com.reddot.cataloglive;
 
+import android.net.Network;
 import android.util.Log;
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
@@ -64,7 +66,11 @@ final class PublicSite {
     }
 
     static Document html(String url) throws IOException {
-        HttpsURLConnection connection = open(url, "text/html,application/xhtml+xml", false);
+        return html(url, null);
+    }
+
+    static Document html(String url, Network network) throws IOException {
+        HttpsURLConnection connection = open(url, "text/html,application/xhtml+xml", false, network);
         try {
             String type = mime(connection);
             if (!"text/html".equals(type) && !"application/xhtml+xml".equals(type)) {
@@ -74,6 +80,7 @@ final class PublicSite {
                  java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream()) {
                 byte[] buffer = new byte[8192];
                 for (int count; (count = input.read(buffer)) != -1;) {
+                    checkInterrupted();
                     if (output.size() + count > HTML_LIMIT) throw invalid(url, "HTML size limit exceeded");
                     output.write(buffer, 0, count);
                 }
@@ -87,11 +94,13 @@ final class PublicSite {
         }
     }
 
-    static HttpsURLConnection open(String url, String accept, boolean media) throws IOException {
+    static HttpsURLConnection open(String url, String accept, boolean media, Network network) throws IOException {
         URI uri = resolve(ORIGIN, url);
         for (int redirects = 0; redirects <= 5; redirects++) {
+            checkInterrupted();
             if (!(media ? mediaHost(uri) : official(uri))) throw new IOException("Unsupported HTTPS URL " + url);
-            HttpsURLConnection connection = (HttpsURLConnection) uri.toURL().openConnection();
+            HttpsURLConnection connection = (HttpsURLConnection) (network == null
+                    ? uri.toURL().openConnection() : network.openConnection(uri.toURL()));
             connection.setInstanceFollowRedirects(false);
             connection.setConnectTimeout(7000);
             connection.setReadTimeout(8000);
@@ -117,6 +126,10 @@ final class PublicSite {
             }
         }
         throw new IOException("Too many redirects " + url);
+    }
+
+    private static void checkInterrupted() throws InterruptedIOException {
+        if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException("Website check interrupted.");
     }
 
     static String mime(HttpsURLConnection connection) {

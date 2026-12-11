@@ -11,8 +11,12 @@ import org.jsoup.nodes.Document;
 public final class FixtureActivity extends MainActivity {
     private int refresh;
 
+    @Override void scheduleUpdates() {
+        // The ordinary parser fixtures only read bundled HTML.
+    }
+
     @Override CatalogRepository createRepository() {
-        return new CatalogRepository(getFilesDir(), this::fixture);
+        return new CatalogRepository(this, this::fixture);
     }
 
     private Document fixture(String url) throws IOException {

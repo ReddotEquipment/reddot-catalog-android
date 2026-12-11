@@ -39,22 +39,26 @@ $manifestText = Get-Content -LiteralPath $manifestSource -Raw
 $manifestText.Replace('<manifest ', ('<manifest package="{0}" ' -f $packageName)) |
     Set-Content -LiteralPath $manifest -Encoding utf8
 
-$parser = Join-Path $PSScriptRoot 'app\libs\jsoup-1.24.1.jar'
-$files = Get-ChildItem -LiteralPath (Join-Path $source 'java') -Recurse -File -Filter '*.java'
-& (Join-Path $Java 'bin\javac.exe') --release 17 -encoding UTF-8 -classpath "$platform;$parser" -d $classes $files.FullName $extraFiles.FullName
-$classArchive = Join-Path $stage 'classes.jar'
-& (Join-Path $Java 'bin\jar.exe') --create --file $classArchive -C $classes .
-& (Join-Path $tools 'd8.bat') --lib $platform --min-api 24 --output $stage $classArchive $parser
-
+$resourceJava = Join-Path $stage 'generated-java'
+New-Item -ItemType Directory -Path $resourceJava | Out-Null
 $resources = Join-Path $stage 'resources.zip'
 & (Join-Path $tools 'aapt2.exe') compile --dir (Join-Path $source 'res') -o $resources
 $unsigned = Join-Path $stage 'base.apk'
 $linkArguments = @(
     'link', '-I', $platform, '--manifest', $manifest, '--min-sdk-version', '24',
     '--target-sdk-version', '36', '--version-code', '5', '--version-name', '0.4.1',
+    '--java', $resourceJava, '--custom-package', 'com.reddot.cataloglive',
     '-A', $assetPath, '-o', $unsigned, $resources
 )
 & (Join-Path $tools 'aapt2.exe') @linkArguments
+$resourceClasses = Get-ChildItem -LiteralPath $resourceJava -Recurse -File -Filter '*.java'
+$parser = Join-Path $PSScriptRoot 'app\libs\jsoup-1.24.1.jar'
+$files = Get-ChildItem -LiteralPath (Join-Path $source 'java') -Recurse -File -Filter '*.java'
+& (Join-Path $Java 'bin\javac.exe') --release 17 -encoding UTF-8 -classpath "$platform;$parser" -d $classes $files.FullName $extraFiles.FullName $resourceClasses.FullName
+$classArchive = Join-Path $stage 'classes.jar'
+& (Join-Path $Java 'bin\jar.exe') --create --file $classArchive -C $classes .
+& (Join-Path $tools 'd8.bat') --lib $platform --min-api 24 --output $stage $classArchive $parser
+
 
 $archive = [IO.Compression.ZipFile]::Open($unsigned, [IO.Compression.ZipArchiveMode]::Update)
 try {

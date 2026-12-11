@@ -1,16 +1,23 @@
 package com.reddot.cataloglive;
 
+import android.content.Context;
+import android.net.Network;
 import android.util.AtomicFile;
 import android.util.Log;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -21,21 +28,37 @@ final class CatalogRepository {
     static final String COMPANY = "company";
     static final String PRODUCT_PREFIX = "product|";
     static final String ARTICLE_PREFIX = "article|";
+    private static final Object[] CACHE_LOCKS = new Object[16];
+    static {
+        for (int i = 0; i < CACHE_LOCKS.length; i++) CACHE_LOCKS[i] = new Object();
+    }
     private final SiteParser.Pages pages;
     private final File folder;
+    private final ContentNotifications notifications;
 
-    CatalogRepository(File files, SiteParser.Pages pages) {
-        folder = new File(files, "web-content-v1");
+    CatalogRepository(Context context, SiteParser.Pages pages) {
+        this(context, pages, null);
+    }
+
+    CatalogRepository(Context context, SiteParser.Pages pages, Network network) {
+        folder = new File(context.getFilesDir(), "web-content-v1");
         this.pages = pages;
+        notifications = new ContentNotifications(context, network);
     }
 
     static final class Update {
         final JSONObject data;
         final String warning;
+        final Map<String, JSONObject> newItems;
 
         Update(JSONObject data, String warning) {
+            this(data, warning, Collections.emptyMap());
+        }
+
+        Update(JSONObject data, String warning, Map<String, JSONObject> newItems) {
             this.data = data;
             this.warning = warning;
+            this.newItems = newItems;
         }
     }
 
@@ -46,7 +69,67 @@ final class CatalogRepository {
         return key.startsWith(ARTICLE_PREFIX) && SiteParser.isNews(key.substring(ARTICLE_PREFIX.length()));
     }
 
-    JSONObject cached(String key) {
+    Update load(String key, Consumer<JSONObject> fromCache) {
+        synchronized (cacheLock(key)) {
+            JSONObject previous = cached(key);
+            if (fromCache != null) fromCache.accept(previous);
+            try {
+                if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException("Website check interrupted.");
+                Update update = refresh(key, previous);
+                if (update.warning.isEmpty() && (CATALOG.equals(key) || NEWS.equals(key))) {
+                    try {
+                        return new Update(update.data, update.warning, notifications.record(key, update.data));
+                    } catch (JSONException | SecurityException failed) {
+                        Log.w(PublicSite.LOG, "Could not record website updates for " + key, failed);
+                    }
+                }
+                return update;
+            } catch (IOException | JSONException failed) {
+                String message = failed.getMessage();
+                Log.w(PublicSite.LOG, key + " refresh failed: " + message);
+                return new Update(previous, message == null ? "The refresh failed." : message);
+            }
+        }
+    }
+
+    void notifyNewItems(Update... updates) {
+        List<JSONObject> additions = new ArrayList<>();
+        for (Update update : updates) {
+            if (update != null) additions.addAll(update.newItems.values());
+        }
+        if (!additions.isEmpty()) notifications.show(additions, this::notificationImage);
+    }
+
+    private String notificationImage(JSONObject item) throws IOException, JSONException {
+        boolean news = "news".equals(item.getString("page"));
+        String cardImage = item.optString("image");
+        if (!news && !cardImage.isEmpty()) return cardImage;
+
+        String key = (news ? ARTICLE_PREFIX : PRODUCT_PREFIX) + item.getString("url");
+        synchronized (cacheLock(key)) {
+            JSONObject details = cached(key);
+            if (details == null) details = refresh(key, null).data;
+            if (!news) {
+                JSONArray photos = details.getJSONArray("photos");
+                return photos.optString(0);
+            }
+            JSONArray cover = details.optJSONArray("cover");
+            if (cover != null) return cover.optString(1);
+            // Older cached articles stored every image alongside the text.
+            JSONArray body = details.getJSONArray("body");
+            for (int i = 0; i < body.length(); i++) {
+                JSONArray block = body.getJSONArray(i);
+                if ("image".equals(block.optString(0))) return block.optString(1);
+            }
+            return "";
+        }
+    }
+
+    private static Object cacheLock(String key) {
+        return CACHE_LOCKS[(key.hashCode() & Integer.MAX_VALUE) % CACHE_LOCKS.length];
+    }
+
+    private JSONObject cached(String key) {
         try {
             return new JSONObject(new String(cache(key).readFully(), StandardCharsets.UTF_8));
         } catch (IOException | JSONException missing) {
@@ -54,7 +137,7 @@ final class CatalogRepository {
         }
     }
 
-    Update refresh(String key, JSONObject previous) throws IOException, JSONException {
+    private Update refresh(String key, JSONObject previous) throws IOException, JSONException {
         JSONObject data;
         String warning = "";
         switch (key) {

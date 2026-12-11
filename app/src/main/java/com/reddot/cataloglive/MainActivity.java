@@ -22,22 +22,20 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.util.Collections;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import org.json.JSONException;
+import java.util.concurrent.atomic.AtomicReference;
 import org.json.JSONObject;
 
 public class MainActivity extends Activity {
     private static final String HOST = "appassets.androidplatform.net";
     private static final String HOME = "https://" + HOST + "/assets/index.html";
     private static final ExecutorService CONTENT_IO = Executors.newFixedThreadPool(2);
-    private static final Object[] CACHE_LOCKS = new Object[16];
-    static {
-        for (int i = 0; i < CACHE_LOCKS.length; i++) CACHE_LOCKS[i] = new Object();
-    }
-
+    private static final ExecutorService NOTIFICATION_IO = Executors.newSingleThreadExecutor();
     private final Set<String> active = ConcurrentHashMap.newKeySet();
+    private final AtomicReference<String> pendingNotification = new AtomicReference<>("");
     private WebView web;
     private CatalogRepository repository;
     private MediaCache media;
@@ -45,6 +43,7 @@ public class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        if (state == null) pendingNotification.set(ContentNotifications.target(this, getIntent()));
         repository = createRepository();
         media = new MediaCache(getCacheDir());
         web = new WebView(this);
@@ -89,6 +88,18 @@ public class MainActivity extends Activity {
         applyInsets(root);
         setContentView(root);
         if (state == null || web.restoreState(state) == null) web.loadUrl(HOME);
+        scheduleUpdates();
+        ContentNotifications.requestPermission(this);
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        String target = ContentNotifications.target(this, intent);
+        if (!target.isEmpty()) {
+            pendingNotification.set(target);
+            web.evaluateJavascript("window.openCatalogNotification && window.openCatalogNotification()", null);
+        }
     }
 
     @Override protected void onStart() {
@@ -97,8 +108,12 @@ public class MainActivity extends Activity {
         openedBefore = true;
     }
 
+    void scheduleUpdates() {
+        ContentRefreshJob.schedule(this, ContentRefreshJob.class);
+    }
+
     CatalogRepository createRepository() {
-        return new CatalogRepository(getFilesDir(), PublicSite::html);
+        return new CatalogRepository(this, PublicSite::html);
     }
 
     private WebResourceResponse asset(String path, String mime, String charset) {
@@ -128,6 +143,10 @@ public class MainActivity extends Activity {
     }
 
     public final class Bridge {
+        @JavascriptInterface public String takeNotification() {
+            return pendingNotification.getAndSet("");
+        }
+
         @JavascriptInterface public String saved() {
             return getSharedPreferences("catalog-favorites", MODE_PRIVATE).getString("records", "[]");
         }
@@ -138,23 +157,13 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface public void read(String key) {
-            if (!CatalogRepository.validKey(key) || !active.add(key)) return;
-            CONTENT_IO.execute(() -> {
-                synchronized (CACHE_LOCKS[(key.hashCode() & Integer.MAX_VALUE) % CACHE_LOCKS.length]) {
-                    JSONObject previous = repository.cached(key);
-                    publish(key, previous, true, "");
-                    try {
-                        CatalogRepository.Update update = repository.refresh(key, previous);
-                        publish(key, update.data, false, update.warning);
-                    } catch (IOException | JSONException failed) {
-                        String message = failed.getMessage();
-                        Log.w(PublicSite.LOG, key + " refresh failed: " + message);
-                        publish(key, previous, false, message == null ? "The refresh failed." : message);
-                    } finally {
-                        active.remove(key);
-                    }
-                }
-            });
+            if (!CatalogRepository.validKey(key)) return;
+            readAsync(key, true).thenAccept(update -> notifyUpdates(update));
+        }
+
+        @JavascriptInterface public void checkUpdates(boolean products, boolean articles) {
+            readAsync(CatalogRepository.CATALOG, products)
+                    .thenAcceptBoth(readAsync(CatalogRepository.NEWS, articles), (catalog, news) -> notifyUpdates(catalog, news));
         }
 
         @JavascriptInterface public void brochure(String url) {
@@ -164,6 +173,31 @@ public class MainActivity extends Activity {
                     startActivity(new Intent(MainActivity.this, BrochureActivity.class).putExtra("brochure", url));
                 }
             });
+        }
+    }
+
+    private CompletableFuture<CatalogRepository.Update> readAsync(String key, boolean requested) {
+        if (!requested || !active.add(key)) return CompletableFuture.completedFuture(null);
+        return CompletableFuture.supplyAsync(() -> readAndPublish(key), CONTENT_IO);
+    }
+
+    private CatalogRepository.Update readAndPublish(String key) {
+        CatalogRepository.Update update;
+        try {
+            update = repository.load(key, previous -> publish(key, previous, true, ""));
+        } finally {
+            active.remove(key);
+        }
+        publish(key, update.data, false, update.warning);
+        return update;
+    }
+
+    private void notifyUpdates(CatalogRepository.Update... updates) {
+        for (CatalogRepository.Update update : updates) {
+            if (update != null && !update.newItems.isEmpty()) {
+                NOTIFICATION_IO.execute(() -> repository.notifyNewItems(updates));
+                return;
+            }
         }
     }
 

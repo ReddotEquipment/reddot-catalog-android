@@ -1,5 +1,6 @@
 package com.reddot.cataloglive;
 
+import android.net.Network;
 import android.util.AtomicFile;
 import android.util.Log;
 import java.io.BufferedInputStream;
@@ -18,9 +19,15 @@ final class MediaCache {
     }
 
     private final File folder;
+    private final Network network;
 
     MediaCache(File cacheDirectory) {
+        this(cacheDirectory, null);
+    }
+
+    MediaCache(File cacheDirectory, Network network) {
         folder = new File(cacheDirectory, "public-media-v1");
+        this.network = network;
     }
 
     File get(String target, boolean pdf) throws IOException {
@@ -42,10 +49,10 @@ final class MediaCache {
         return file;
     }
 
-    private static void download(String url, File file, boolean pdf) throws IOException {
+    private void download(String url, File file, boolean pdf) throws IOException {
         String accept = pdf ? "application/pdf" : "image/avif,image/webp,image/png,image/jpeg,image/gif,image/*";
         int limit = pdf ? 48 * 1024 * 1024 : 16 * 1024 * 1024;
-        HttpsURLConnection connection = PublicSite.open(url, accept, true);
+        HttpsURLConnection connection = PublicSite.open(url, accept, true, network);
         AtomicFile atomic = new AtomicFile(file);
         try {
             String type = PublicSite.mime(connection);

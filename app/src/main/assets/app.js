@@ -12,11 +12,13 @@ const productById = new Map();
 const newsById = new Map();
 const photoPositions = new Map();
 let productOrigin = "products";
+let newsOrigin = "news";
 let category = "";
 let query = "";
 let groups = [];
 let saved = new Map();
 let imageRevision = 0;
+const notificationItems = new Map();
 
 try {
   const records = JSON.parse(window.ReddotAndroid.saved());
@@ -57,7 +59,7 @@ function route() {
   } catch {
     return { page: "products", id: "" };
   }
-  return { page: Object.prototype.hasOwnProperty.call(tabs, page) ? page : "products", id: "" };
+  return { page: page === "updates" || Object.prototype.hasOwnProperty.call(tabs, page) ? page : "products", id: "" };
 }
 
 function state(key) {
@@ -65,7 +67,28 @@ function state(key) {
 }
 
 function getProduct(id) {
-  return productById.get(id) || saved.get(id);
+  return productById.get(id) || saved.get(id) || notified("product", id);
+}
+
+function getArticle(id) {
+  return newsById.get(id) || notified("news", id);
+}
+
+function notified(page, id) {
+  return notificationItems.get(page + ":" + id);
+}
+
+function takeNotification() {
+  const pending = window.ReddotAndroid.takeNotification();
+  if (!pending) return false;
+  const target = JSON.parse(pending);
+  const items = target.page === "updates" ? target.items : [target];
+  notificationItems.clear();
+  for (const item of items) notificationItems.set(item.page + ":" + item.id, item);
+  if (target.page === "product") productOrigin = "products";
+  if (target.page === "news") newsOrigin = "news";
+  location.hash = target.page === "updates" ? "updates" : target.page + "/" + encodeURIComponent(target.id);
+  return true;
 }
 
 function stateKey(path) {
@@ -76,7 +99,7 @@ function stateKey(path) {
     return product ? "product|" + product.url : "catalog";
   }
   if (path.page === "news") {
-    const article = newsById.get(path.id);
+    const article = getArticle(path.id);
     return article ? "article|" + article.url : "news";
   }
   return "";
@@ -307,8 +330,8 @@ function savedPage() {
 
 function newsPage(id) {
   if (id) {
-    const back = '<div class="detail-top"><a class="back" href="#news">' + icon("back", 17) + " Back</a></div>";
-    const item = newsById.get(id);
+    const back = '<div class="detail-top"><a class="back" href="#' + newsOrigin + '">' + icon("back", 17) + " Back</a></div>";
+    const item = getArticle(id);
     if (!item) return back + requestStatus("news") +
       (state("news").loading ? "" : '<div class="empty">This article is unavailable in the loaded news list.</div>');
     const key = "article|" + item.url;
@@ -322,11 +345,24 @@ function newsPage(id) {
   }
   const list = state("news").data;
   const articles = (list?.items || []).map(item =>
-    '<a class="news-entry' + (item.image ? " has-photo" : "") + '" href="#news/' + encodeURIComponent(item.id) + '">' +
+    '<a class="news-entry' + (item.image ? " has-photo" : "") + '" data-news href="#news/' + encodeURIComponent(item.id) + '">' +
     (item.image ? image(item.image, "news-thumb", "") : "") + '<div><h2>' +
     text(item.title) + '</h2><p>' + text(item.date) + '</p></div>' + icon("arrow", 18) + "</a>").join("");
   return heading("News", list ? list.items.length + " articles" : "") + requestStatus("news") +
     '<div class="news-list">' + articles + "</div>";
+}
+
+function updatesPage() {
+  const items = [...notificationItems.values()].map(item => {
+    const product = item.page === "product";
+    const title = product ? item.model : item.title;
+    return '<a class="news-entry" ' + (product ? "data-product" : "data-news") +
+      ' href="#' + item.page + '/' + encodeURIComponent(item.id) + '"><div><p class="eyebrow">' +
+      (product ? "Product" : "News") + '</p><h2>' + text(title) + '</h2></div>' + icon("arrow", 18) + '</a>';
+  }).join("");
+  const back = '<div class="detail-top"><a class="back" href="#products">' + icon("back", 17) + " Back</a></div>";
+  return back + heading("Website updates") +
+    (items ? '<div class="news-list">' + items + '</div>' : '<div class="empty">No updates to show.</div>');
 }
 
 function companyPage() {
@@ -376,6 +412,7 @@ function render(resetScroll = true) {
     case "saved": section = savedPage(); break;
     case "news": section = newsPage(id); break;
     case "company": section = companyPage(); break;
+    case "updates": section = updatesPage(); break;
     default: section = catalogPage();
   }
   screen.innerHTML = '<div class="content">' + section + "</div>";
@@ -420,7 +457,11 @@ document.addEventListener("click", event => {
     track.scrollLeft = selected * track.clientWidth;
     return;
   }
-  if (event.target.closest("[data-product]")) productOrigin = route().page === "saved" ? "saved" : "products";
+  const origin = route().page;
+  if (event.target.closest("[data-product]")) {
+    productOrigin = origin === "saved" || origin === "updates" ? origin : "products";
+  }
+  if (event.target.closest("[data-news]")) newsOrigin = origin === "updates" ? "updates" : "news";
   const bookmark = event.target.closest("[data-save]");
   if (bookmark) cycleSaved(bookmark.dataset.save);
   const chip = event.target.closest("[data-category]");
@@ -445,19 +486,33 @@ document.addEventListener("error", event => {
 window.catalogBack = () => {
   const { page, id } = route();
   if (page === "product") location.hash = productOrigin;
-  else if (page === "news" && id) location.hash = "news";
+  else if (page === "news" && id) location.hash = newsOrigin;
   else if (page !== "products") location.hash = "products";
   else return false;
   return true;
 };
+function checkForUpdates() {
+  const products = !state("catalog").loading;
+  const articles = !state("news").loading;
+  if (products) states.set("catalog", { ...state("catalog"), loading: true, error: "" });
+  if (articles) states.set("news", { ...state("news"), loading: true, error: "" });
+  if (products || articles) window.ReddotAndroid.checkUpdates(products, articles);
+}
+
 window.catalogReopen = () => {
   imageRevision++;
-  request("catalog");
+  checkForUpdates();
   request(stateKey(route()));
   if (route().page === "products") updateCatalog();
   else render(false);
 };
+window.openCatalogNotification = () => {
+  if (!takeNotification()) return;
+  loadRoute(true);
+  render();
+};
 window.addEventListener("hashchange", () => { loadRoute(true); render(); });
-request("catalog");
+takeNotification();
+checkForUpdates();
 loadRoute();
 render();
