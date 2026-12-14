@@ -26,10 +26,19 @@ svg { flex-shrink: 0; }
 }
 .wordmark { display: inline-flex; align-items: center; min-height: 44px; }
 .header-logo { display: block; width: clamp(126px, 36vw, 160px); height: auto; }
-.header-email, .save, .back {
+.header-contact, .contact-close, .save, .back {
   min-height: 44px; min-width: 44px; display: inline-grid; place-items: center;
   border: 1px solid var(--line); background: var(--white);
 }
+.contact-dialog {
+  width: min(320px, calc(100% - 2 * var(--space)));
+  padding: 16px; border: 1px solid var(--line); background: var(--paper); color: var(--ink);
+}
+.contact-dialog::backdrop { background: #211f1e66; }
+.contact-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.contact-heading h2 { margin: 0; font-size: 20px; line-height: 1.2; }
+.contact-options { display: grid; gap: 8px; margin-top: 12px; }
+.contact-options .button { min-height: 44px; justify-content: flex-start; font-size: 15px; }
 #screen { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .content { max-width: 690px; padding: 19px var(--space) 25px; margin-inline: auto; }
 .page-title { margin: 0 0 8px; font-size: clamp(32px, 9vw, 43px); line-height: 1.15; font-weight: 750; overflow-wrap: anywhere; }

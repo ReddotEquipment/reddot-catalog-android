@@ -46,7 +46,7 @@ $resources = Join-Path $stage 'resources.zip'
 $unsigned = Join-Path $stage 'base.apk'
 $linkArguments = @(
     'link', '-I', $platform, '--manifest', $manifest, '--min-sdk-version', '24',
-    '--target-sdk-version', '36', '--version-code', '5', '--version-name', '0.4.1',
+    '--target-sdk-version', '36', '--version-code', '6', '--version-name', '0.4.2',
     '--java', $resourceJava, '--custom-package', 'com.reddot.cataloglive',
     '-A', $assetPath, '-o', $unsigned, $resources
 )

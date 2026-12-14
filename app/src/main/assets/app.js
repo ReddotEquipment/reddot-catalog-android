@@ -3,6 +3,7 @@
 const screen = document.querySelector("#screen");
 const nav = document.querySelector("#tabs");
 const announcement = document.querySelector("#announcement");
+const contactDialog = document.querySelector("#contact-dialog");
 const tabs = { products: "Products", news: "News", saved: "Saved", company: "Company" };
 const email = "info@reddotequipment.com";
 const website = "https://www.reddotequipment.com";
@@ -435,6 +436,12 @@ function cycleSaved(id) {
   else render(false);
 }
 
+document.querySelector("#contact-button").addEventListener("click", () => contactDialog.showModal());
+document.querySelector("#contact-close").addEventListener("click", () => contactDialog.close());
+contactDialog.addEventListener("click", event => {
+  if (event.target === contactDialog || event.target.closest("a[href]")) contactDialog.close();
+});
+
 document.addEventListener("click", event => {
   const retry = event.target.closest("[data-retry]");
   if (retry) {
@@ -484,6 +491,10 @@ document.addEventListener("error", event => {
 }, true);
 
 window.catalogBack = () => {
+  if (contactDialog.open) {
+    contactDialog.close();
+    return true;
+  }
   const { page, id } = route();
   if (page === "product") location.hash = productOrigin;
   else if (page === "news" && id) location.hash = newsOrigin;
