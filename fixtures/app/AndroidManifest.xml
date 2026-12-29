@@ -6,6 +6,7 @@
         android:icon="@drawable/reddot_launcher"
         android:label="REDDOT Catalog Fixtures"
         android:theme="@style/CatalogTheme">
+        <activity android:name="com.reddot.cataloglive.BrochureActivity" android:exported="false" />
         <activity android:name="com.reddot.cataloglive.FixtureActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

@@ -1,6 +1,7 @@
-"""Verify the separate fixture APK installed on the selected Android emulator."""
+"""Verify the installed fixture APK. Pass --parity for the offline and comparison flow."""
 import re
 import subprocess
+import sys
 import time
 import xml.etree.ElementTree as ET
 
@@ -51,6 +52,34 @@ def reopen():
     adb("shell", "am", "start", "-W", "-n", ACTIVITY)
 
 
+def parity():
+    """Drive the real WebView with the bundled test script; check native rendering via UI."""
+    for check in ("save", "read", "remove"):
+        scenario = "parity" if check == "save" else "offline"
+        adb("shell", "am", "start", "-S", "-W", "-n", ACTIVITY,
+            "--es", "scenario", scenario, "--es", "check", check)
+        pid = adb("shell", "pidof", ACTIVITY.split("/")[0]).decode().strip()
+        deadline = time.monotonic() + 35
+        while True:
+            lines = adb("logcat", "-d", "--pid=" + pid, "-v", "raw",
+                        "ReddotCheck:I", "ReddotLive:I", "*:S").decode(errors="replace")
+            if "FAIL: " in lines or time.monotonic() >= deadline:
+                raise AssertionError(f"Fixture {check} failed:\n{lines[-2000:]}")
+            if check == "read":
+                if "PDF rendered page 1/2" in lines:
+                    expect("Page 1 of 2", "Next")
+                    tap("Next")
+                    expect("Page 2 of 2", "Previous")
+                    break
+            elif "DONE: " + check in lines:
+                break
+            time.sleep(.3)
+        for message in lines.splitlines():
+            if message.startswith("PASS: "):
+                print(message, flush=True)
+        print(f"PASS: {check} offline PDF", flush=True)
+
+
 def main():
     adb("shell", "am", "start", "-S", "-n", ACTIVITY)
     labels = expect("1 product", "FX100", absent=("Refresh", "Retry"))
@@ -77,4 +106,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["--parity"]:
+        parity()
+    else:
+        main()

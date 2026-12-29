@@ -23,7 +23,7 @@ import java.util.concurrent.Executors;
 public final class BrochureActivity extends Activity {
     private final ExecutorService renderer = Executors.newSingleThreadExecutor();
     private String url;
-    private File document;
+    private BrochureLibrary brochures;
     private LinearLayout pageControls;
     private TextView status;
     private Button retry;
@@ -36,6 +36,7 @@ public final class BrochureActivity extends Activity {
         super.onCreate(state);
         url = getIntent().getStringExtra("brochure");
         if (url == null) { finish(); return; }
+        brochures = new BrochureLibrary(this);
 
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
@@ -91,17 +92,18 @@ public final class BrochureActivity extends Activity {
         status.setText("Opening PDF…");
         renderer.execute(() -> {
             try {
-                if (document == null) document = new MediaCache(getCacheDir()).get(url, true);
-                render(requested);
-            } catch (IOException | IllegalArgumentException | SecurityException failed) {
+                File document = brochures.open(url);
+                try {
+                    render(document, requested);
+                } catch (IOException | RuntimeException invalid) {
+                    // Retry should fetch a fresh preview. Only explicit removal deletes a saved file.
+                    brochures.discardPreview(url);
+                    throw invalid;
+                }
+            } catch (IOException | RuntimeException failed) {
                 Log.w(PublicSite.LOG, "PDF could not open " + url + " " + failed.getMessage());
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
-                    boolean invalid = failed instanceof IllegalArgumentException || failed instanceof SecurityException;
-                    if (invalid && document != null) {
-                        document.delete();
-                        document = null;
-                    }
                     status.setText("Could not open PDF");
                     previous.setVisibility(View.GONE);
                     next.setVisibility(View.GONE);
@@ -114,7 +116,7 @@ public final class BrochureActivity extends Activity {
 
     private int currentPage = 0;
 
-    private void render(int requested) throws IOException {
+    private void render(File document, int requested) throws IOException {
         try (ParcelFileDescriptor file = ParcelFileDescriptor.open(document, ParcelFileDescriptor.MODE_READ_ONLY);
              PdfRenderer pdf = new PdfRenderer(file)) {
             int total = pdf.getPageCount();

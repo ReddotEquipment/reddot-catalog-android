@@ -7,7 +7,6 @@ import java.io.BufferedInputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.net.URI;
 import java.util.Locale;
 import javax.net.ssl.HttpsURLConnection;
@@ -30,19 +29,43 @@ final class MediaCache {
         this.network = network;
     }
 
-    File get(String target, boolean pdf) throws IOException {
+    private static URI mediaUri(String target, boolean pdf) throws IOException {
+        if (target == null || target.length() > 2000) throw new IOException("Invalid media URL");
         URI uri = PublicSite.resolve(PublicSite.ORIGIN, target);
         if (!PublicSite.mediaHost(uri)) throw new IOException("Unsupported media URL");
         String path = uri.getPath().toLowerCase(Locale.ROOT);
         if (pdf && !path.endsWith(".pdf")) throw new IOException("Invalid PDF link");
-        String fallbackType = imageType(path);
-        if (!pdf && fallbackType.isEmpty()) throw new IOException("Unsupported image format");
-        // The site appends a random query to brochure links. The filename identifies the document.
-        String sourceKey = pdf ? uri.toASCIIString().replaceFirst("\\?rnd=\\d+$", "") : uri.toASCIIString();
-        String key = CatalogRepository.digest(sourceKey);
+        if (!pdf && imageType(path).isEmpty()) throw new IOException("Unsupported image format");
+        return uri;
+    }
+
+    static String brochureKey(String url) throws IOException {
+        return brochureKey(mediaUri(url, true));
+    }
+
+    private static String brochureKey(URI uri) {
+        // The site appends a random query to brochure links. Keep other query parameters.
+        return CatalogRepository.digest(uri.toASCIIString().replaceFirst("\\?rnd=\\d+$", ""));
+    }
+
+    static Object lock(String key) {
+        return LOCKS[(key.hashCode() & Integer.MAX_VALUE) % LOCKS.length];
+    }
+
+    void discardPreview(String key) throws IOException {
+        synchronized (lock(key)) {
+            File preview = new File(folder, key + ".pdf");
+            if (preview.exists() && !preview.delete()) throw new IOException("Could not delete preview");
+        }
+    }
+
+    File get(String target, boolean pdf) throws IOException {
+        URI uri = mediaUri(target, pdf);
+        String path = uri.getPath().toLowerCase(Locale.ROOT);
+        String key = pdf ? brochureKey(uri) : CatalogRepository.digest(uri.toASCIIString());
         String extension = path.substring(path.lastIndexOf('.'));
         File file = new File(folder, key + extension);
-        synchronized (LOCKS[(key.hashCode() & Integer.MAX_VALUE) % LOCKS.length]) {
+        synchronized (lock(key)) {
             if (file.isFile() && file.length() > 0) return file;
             download(uri.toASCIIString(), file, pdf);
         }
@@ -55,6 +78,7 @@ final class MediaCache {
         HttpsURLConnection connection = PublicSite.open(url, accept, true, network);
         AtomicFile atomic = new AtomicFile(file);
         try {
+            if (connection.getContentLengthLong() > limit) throw new IOException("Media size limit exceeded");
             String type = PublicSite.mime(connection);
             if (!pdf && !type.matches("image/(jpeg|jpg|png|webp|gif|avif|bmp)") && !"application/octet-stream".equals(type)) {
                 throw PublicSite.invalid(url, "Unexpected image response");
@@ -71,6 +95,7 @@ final class MediaCache {
                     byte[] buffer = new byte[16384];
                     int size = 0;
                     for (int count; (count = input.read(buffer)) != -1;) {
+                        if (Thread.currentThread().isInterrupted()) throw new IOException("Download interrupted");
                         if ((size += count) > limit) throw new IOException("Media size limit exceeded " + url);
                         output.write(buffer, 0, count);
                     }

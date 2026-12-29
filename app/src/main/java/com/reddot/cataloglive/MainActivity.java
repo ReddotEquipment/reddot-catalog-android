@@ -27,6 +27,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
+import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 public class MainActivity extends Activity {
@@ -34,11 +36,13 @@ public class MainActivity extends Activity {
     private static final String HOME = "https://" + HOST + "/assets/index.html";
     private static final ExecutorService CONTENT_IO = Executors.newFixedThreadPool(2);
     private static final ExecutorService NOTIFICATION_IO = Executors.newSingleThreadExecutor();
+    private static final ExecutorService BROCHURE_IO = Executors.newSingleThreadExecutor();
     private final Set<String> active = ConcurrentHashMap.newKeySet();
     private final AtomicReference<String> pendingNotification = new AtomicReference<>("");
     private WebView web;
     private CatalogRepository repository;
     private MediaCache media;
+    private BrochureLibrary brochures;
     private boolean openedBefore;
 
     @Override public void onCreate(Bundle state) {
@@ -46,6 +50,7 @@ public class MainActivity extends Activity {
         if (state == null) pendingNotification.set(ContentNotifications.target(this, getIntent()));
         repository = createRepository();
         media = new MediaCache(getCacheDir());
+        brochures = new BrochureLibrary(this);
         web = new WebView(this);
         web.setBackgroundColor(Color.rgb(248, 247, 244));
         web.getSettings().setJavaScriptEnabled(true);
@@ -66,9 +71,11 @@ public class MainActivity extends Activity {
                 String relative = path.substring("/assets/".length());
                 switch (relative) {
                     case "index.html": return asset(relative, "text/html", "UTF-8");
-                    case "app.js": return asset(relative, "application/javascript", "UTF-8");
+                    case "app.js":
+                    case "info.js": return asset(relative, "application/javascript", "UTF-8");
                     case "styles.css": return asset(relative, "text/css", "UTF-8");
                     case "media/reddot-logo.png": return asset(relative, "image/png", null);
+                    case "media/image-unavailable.svg": return asset(relative, "image/svg+xml", "UTF-8");
                     default: return unavailable();
                 }
             }
@@ -167,13 +174,55 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface public void brochure(String url) {
-            if (url == null || url.length() > 2000 || !PublicSite.mediaHost(PublicSite.resolve(PublicSite.ORIGIN, url))) return;
+            try {
+                MediaCache.brochureKey(url);
+            } catch (IOException invalid) {
+                return;
+            }
             runOnUiThread(() -> {
                 if (!isFinishing() && !isDestroyed()) {
                     startActivity(new Intent(MainActivity.this, BrochureActivity.class).putExtra("brochure", url));
                 }
             });
         }
+
+        @JavascriptInterface public void downloads() {
+            updateBrochures("list", "", "");
+        }
+
+        @JavascriptInterface public void download(String url, String model) {
+            updateBrochures("save", url, model);
+        }
+
+        @JavascriptInterface public void removeDownload(String url) {
+            updateBrochures("remove", url, "");
+        }
+    }
+
+    private void updateBrochures(String action, String url, String model) {
+        BROCHURE_IO.execute(() -> {
+            boolean ok = true;
+            try {
+                if ("save".equals(action)) brochures.save(url, model);
+                if ("remove".equals(action)) brochures.remove(url);
+            } catch (IOException | JSONException | RuntimeException failed) {
+                Log.w(PublicSite.LOG, "Brochure " + action + " failed", failed);
+                ok = false;
+            }
+            JSONArray entries;
+            try {
+                entries = brochures.list();
+            } catch (IOException | RuntimeException failed) {
+                Log.w(PublicSite.LOG, "Could not read saved brochures", failed);
+                entries = new JSONArray();
+                ok = false;
+            }
+            String script = "window.brochuresUpdated && window.brochuresUpdated(" + js(action) + ","
+                    + js(url == null ? "" : url) + ",JSON.parse(" + js(entries.toString()) + ")," + ok + ")";
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed()) web.evaluateJavascript(script, null);
+            });
+        });
     }
 
     private CompletableFuture<CatalogRepository.Update> readAsync(String key, boolean requested) {

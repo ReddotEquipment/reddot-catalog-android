@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background>
+        <color android:color="#F8F7F4" />
+    </background>
+    <foreground>
+        <!-- The visible 72 dp of a 108 dp layer matches the iOS 840/1024 wordmark ratio.
+             The centered 59.06 x 10.8 dp artwork fits the 66 dp safe circle. -->
+        <inset
+            android:insetLeft="22.65625%"
+            android:insetRight="22.65625%"
+            android:insetTop="45%"
+            android:insetBottom="45%">
+            <bitmap
+                android:src="@drawable/reddot_wordmark"
+                android:gravity="fill"
+                android:filter="true" />
+        </inset>
+    </foreground>
+</adaptive-icon>
